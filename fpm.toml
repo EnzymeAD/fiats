@@ -1,3 +1,4 @@
 name = "fiats"
 [dependencies]
 julienne = {git = "https://github.com/berkeleylab/julienne", tag = "3.6.1"}
+enzyme = {git = "https://github.com/EnzymeAD/Enzyme.git"}
