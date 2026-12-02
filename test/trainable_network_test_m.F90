@@ -11,6 +11,7 @@ module trainable_network_test_m
      bin_t &
     ,call_julienne_assert_ &
     ,operator(.all.) &
+    ,operator(.also.) &
     ,operator(.approximates.) &
     ,operator(.equalsExpected.) &
     ,operator(.within.) &
@@ -21,7 +22,9 @@ module trainable_network_test_m
     ,test_t
 
   ! Internal dependencies
+  use activation_m, only : activation_t
   use fiats_m, only : trainable_network_t, neural_network_t, tensor_t, input_output_pair_t, mini_batch_t, shuffle
+  use neural_network_m, only : feed_forward_loss, differentiate_feed_forward_loss
   implicit none
 
   private
@@ -57,7 +60,8 @@ contains
     type(trainable_network_test_t) trainable_network_test
 
     test_results = trainable_network_test%run([ &
-       test_description_t("preserving an identity map with 2 hidden layers", preserve_identity) &
+       test_description_t("computing exact back-propagation gradients", exact_relu_gradient) &
+       ,test_description_t("preserving an identity map with 2 hidden layers", preserve_identity) &
       ,test_description_t("learning identity with Adam from perturbed-identity initial condition", learn_identity) &
       ,test_description_t("learning a 2-hidden-layer AND gate from a skewed AND training data", learn_and_from_skewed_data) &
       ,test_description_t("learning NOT-AND from skewed NOT-AND data", learn_not_and_from_skewed_data) &
@@ -315,6 +319,25 @@ contains
       end associate
     end function
 
+  end function
+
+  function exact_relu_gradient() result(test_diagnosis)
+    type(test_diagnosis_t) test_diagnosis
+    real, parameter :: tolerance = 1.E-06
+    integer, parameter :: nodes(0:*) = [1,1,1]
+    real, parameter :: w(1,1,2) = reshape([2.,3.], [1,1,2]), b(1,2) = 0.
+    real dweights(1,1,2), dbiases(1,2), loss
+
+    ! For x=1, z1=a1=2, a2=6 and L=(a2-4)^2/2, the output-layer
+    ! gradients are dL/db2=2 and dL/dw2=4; the hidden-layer gradients are
+    ! dL/db1=6 and dL/dw1=6.
+    call differentiate_feed_forward_loss(activation_t("relu"), nodes, w, b, &
+      [1.], [4.], 2, 1, dweights, dbiases)
+    loss = feed_forward_loss(activation_t("relu"), nodes, w, b, [1.], [4.], 2, 1)
+    test_diagnosis = &
+      (.all. (dweights .approximates. reshape([6.,4.], [1,1,2]) .within. tolerance)) .also. &
+      (.all. (dbiases .approximates. reshape([6.,2.], [1,2]) .within. tolerance)) .also. &
+      (.all. (loss .approximates. 2. .within. tolerance))
   end function
 
   function perturbed_identity_network(perturbation_magnitude) result(trainable_network)
