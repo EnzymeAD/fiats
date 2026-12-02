@@ -7,7 +7,7 @@ module activation_m
   implicit none
 
   private
-  public :: activation_t
+  public :: activation_t, default_real_evaluate_scalar
   public :: gelu, identity, relu, sigmoid, step, swish, tanh_
 
   enum, bind(C)
@@ -47,6 +47,16 @@ module activation_m
   end interface
 
   interface
+
+    ! TODO(Enzyme): Inline this helper into default_real_evaluate and call the
+    ! elemental procedure with class(activation_t) once Enzyme handles
+    ! polymorphic dummy arguments and type-bound calls correctly.
+    pure module function default_real_evaluate_scalar(self, x) result(y)
+      implicit none
+      type(activation_t), intent(in) :: self
+      real, intent(in) :: x
+      real :: y
+    end function
 
     elemental module function equals(self, rhs) result(self_eq_rhs)
       implicit none

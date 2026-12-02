@@ -17,6 +17,7 @@ module neural_network_m
   public :: unmapped_network_t
   public :: workspace_t
   public :: assert_consistency
+  public :: feed_forward_loss, differentiate_feed_forward_loss
 
   type neural_network_t(k)
     !! Encapsulate the information needed to perform inference
@@ -283,6 +284,39 @@ module neural_network_m
       type(workspace_t), intent(inout) :: workspace
     end subroutine
 
+  end interface
+
+  ! Explicit-shape scalar-loss target for Enzyme reverse mode. Returning the
+  ! loss avoids applying enzyme_out to array dummy arguments, which Fortran
+  ! passes by descriptor.
+  ! TODO(Enzyme): Restore assumed-shape arrays when Enzyme supports differentiating
+  ! their Flang descriptors; output_layer and max_width are explicit bounds solely
+  ! for this workaround.
+  interface feed_forward_loss
+    pure module function feed_forward_loss(activation, nodes, weights, biases, inputs, expected_outputs, &
+      output_layer, max_width) result(loss)
+      implicit none
+      type(activation_t), intent(in) :: activation
+      integer, intent(in) :: output_layer, max_width
+      integer, intent(in) :: nodes(0:output_layer)
+      real, intent(in) :: weights(max_width,max_width,output_layer), biases(max_width,output_layer)
+      real, intent(in) :: inputs(nodes(0)), expected_outputs(nodes(output_layer))
+      real :: loss
+    end function
+  end interface
+
+  interface
+    pure module subroutine differentiate_feed_forward_loss(activation, nodes, weights, biases, inputs, expected_outputs, &
+      output_layer, max_width, dweights, dbiases)
+      implicit none
+      type(activation_t), intent(in) :: activation
+      integer, intent(in) :: output_layer, max_width
+      integer, intent(in) :: nodes(0:output_layer)
+      real, intent(in) :: weights(max_width,max_width,output_layer), biases(max_width,output_layer)
+      real, intent(in) :: inputs(nodes(0)), expected_outputs(nodes(output_layer))
+      real, intent(out) :: dweights(max_width,max_width,output_layer)
+      real, intent(out) :: dbiases(max_width,output_layer)
+    end subroutine
   end interface
 
   interface assert_consistency
