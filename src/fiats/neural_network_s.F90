@@ -6,14 +6,47 @@
 
 submodule(neural_network_m) neural_network_s
   use julienne_m, only : call_julienne_assert_ , operator(.all.), operator(.equalsExpected.), operator(.expect.)
+  use activation_m, only : activation_t, default_real_evaluate_scalar
   use double_precision_string_m, only : double_precision_string_t
+  use enzyme, only : enzyme_const, enzyme_dup
+  use iso_c_binding, only : c_int
   use kind_parameters_m, only : double_precision
   use layer_m, only : layer_t
   use neuron_m, only : neuron_t
   implicit none
 
   character(len=*), parameter :: minimum_acceptable_tag = "0.15.0" ! git tag capable of reading the current json file format
-  integer, parameter :: input_layer = 0 
+  integer, parameter :: input_layer = 0
+
+  ! Differentiate a scalar loss, with explicit-shape arrays, so that all
+  ! differentiated arguments are represented by primal/shadow pointer pairs.
+  interface
+    pure subroutine f__enzyme_autodiff_feed_forward_loss(fn, c_act, activation, c_nodes, nodes, &
+      c_w, weights, dweights, c_b, biases, dbiases, c_in, inputs, c_y, expected_outputs, c_out, output_layer, c_max, max_width)
+      import :: c_int, activation_t
+      implicit none
+      interface
+        pure function fn_decl(activation, nodes, weights, biases, inputs, expected_outputs, &
+          output_layer, max_width) result(loss)
+          import :: activation_t
+          type(activation_t), intent(in) :: activation
+          integer, intent(in) :: output_layer, max_width
+          integer, intent(in) :: nodes(0:output_layer)
+          real, intent(in) :: weights(max_width,max_width,output_layer), biases(max_width,output_layer)
+          real, intent(in) :: inputs(nodes(0)), expected_outputs(nodes(output_layer))
+          real :: loss
+        end function
+      end interface
+      procedure(fn_decl) :: fn
+      integer(c_int), intent(in) :: c_act, c_nodes, c_w, c_b, c_in, c_y, c_out, c_max
+      type(activation_t), intent(in) :: activation
+      integer, intent(in) :: output_layer, max_width
+      integer, intent(in) :: nodes(0:output_layer)
+      real, intent(in) :: weights(max_width,max_width,output_layer), biases(max_width,output_layer)
+      real, intent(inout) :: dweights(max_width,max_width,output_layer), dbiases(max_width,output_layer)
+      real, intent(in) :: inputs(nodes(0)), expected_outputs(nodes(output_layer))
+    end subroutine
+  end interface
 
   interface assert_conformable
    
@@ -743,6 +776,35 @@ contains
     end associate
   end procedure
 
+  module procedure feed_forward_loss
+    integer j, k, l
+    real a(max_width,0:output_layer), z(max_width,output_layer)
+
+    a(1:nodes(input_layer),input_layer) = inputs
+    do l = input_layer+1, output_layer
+      do j = 1, nodes(l)
+        z(j,l) = biases(j,l)
+        do k = 1, nodes(l-1)
+          z(j,l) = z(j,l) + weights(j,k,l)*a(k,l-1)
+        end do
+        ! TODO(Enzyme): Restore activation%evaluate(z(j,l)) when differentiating
+        ! type-bound calls no longer reaches unrelated type-associated procedures.
+        a(j,l) = default_real_evaluate_scalar(activation, z(j,l))
+      end do
+    end do
+    loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
+    ! TODO(Enzyme): Replace these hand-unrolled loops with the original matmul
+    ! and array-section assignments when Enzyme handles their generated strides,
+    ! lower-bound arithmetic, and _FortranAAssign runtime calls.
+  end procedure feed_forward_loss
+
+  module procedure differentiate_feed_forward_loss
+    dweights = 0.; dbiases = 0.
+    call f__enzyme_autodiff_feed_forward_loss(feed_forward_loss, enzyme_const, activation, enzyme_const, nodes, &
+      enzyme_dup, weights, dweights, enzyme_dup, biases, dbiases, enzyme_const, inputs, &
+      enzyme_const, expected_outputs, enzyme_const, output_layer, enzyme_const, max_width)
+  end procedure differentiate_feed_forward_loss
+
   module procedure default_real_learn
     integer l, batch, mini_batch_size, pair
     type(tensor_t), allocatable :: inputs(:), expected_outputs(:)
@@ -755,7 +817,6 @@ contains
       associate( &
         dcdw => workspace%dcdw, vdw => workspace%vdw, sdw   => workspace%sdw  , vdwc => workspace%vdwc, sdwc => workspace%sdwc &
        ,dcdb => workspace%dcdb, vdb => workspace%vdb, sdb   => workspace%sdb  , vdbc => workspace%vdbc, sdbc => workspace%sdbc &
-       ,a    => workspace%a   , z   => workspace%z  , delta => workspace%delta &
       )
         vdw = 0.; sdw = 1.; vdb = 0.; sdb = 1.
 
@@ -780,7 +841,7 @@ contains
 
 #if F2023_LOCALITY
               iterate_through_batch: &
-              do concurrent (pair = 1:mini_batch_size) default(none) local(a,z,delta) reduce(+: dcdb, dcdw)
+              do concurrent (pair = 1:mini_batch_size) default(none) reduce(+: dcdb, dcdw)
 
 #elif F2018_LOCALITY
 
@@ -792,7 +853,7 @@ contains
                 reduce_dcdw = 0.
 
                 iterate_through_batch: &
-                do concurrent (pair = 1:mini_batch_size) local(a,z,delta)
+                do concurrent (pair = 1:mini_batch_size)
 
 #else
 
@@ -808,52 +869,30 @@ contains
 
                   iteration: &
                   block
-
-                    real a(maxval(self%nodes_), input_layer:output_layer) ! Activations
-                    real z(size(b,1),size(b,2)), delta(size(b,1),size(b,2))
 #endif
-
-                    a(1:self%num_inputs(), input_layer) = inputs(pair)%values()
-
-                    feed_forward: &
-                    do l = 1,output_layer
-                      z(1:n(l),l) = matmul(w(1:n(l),1:n(l-1),l), a(1:n(l-1),l-1)) + b(1:n(l),l) ! z_j^l =  sum_k(w_jk^{l} a_k^{l-1}) + b_j^l
-                      a(1:n(l),l) = self%activation_%evaluate(z(1:n(l),l))
-                    end do feed_forward
-
-                    associate(y => expected_outputs(pair)%values())
-                      if (present(cost)) pair_cost(pair) = sum((y(1:n(output_layer))-a(1:n(output_layer),output_layer))**2)
-              
-                      delta(1:n(output_layer),output_layer) = (a(1:n(output_layer),output_layer) - y(1:n(output_layer))) &
-                                                             * self%activation_%differentiate(z(1:n(output_layer),output_layer))
-                    end associate
-                
-                    associate(n_hidden => self%num_hidden_layers())
-                      back_propagate_error: &
-                      do l = n_hidden,1,-1
-                        delta(1:n(l),l) = matmul(transpose(w(1:n(l+1),1:n(l),l+1)), delta(1:n(l+1),l+1)) &
-                                         * self%activation_%differentiate(z(1:n(l),l))
-                      end do back_propagate_error
-                    end associate
-
-                    
 
                     block
-                      integer j
-                      sum_gradients: &
-                      do l = 1,output_layer
+                      real dweights(size(w,1),size(w,2),size(w,3)), dbiases(size(b,1),size(b,2))
+                      real pair_inputs(n(0)), pair_expected_outputs(n(output_layer)), loss
+                      pair_inputs = inputs(pair)%values()
+                      pair_expected_outputs = expected_outputs(pair)%values()
+                      call differentiate_feed_forward_loss(self%activation_, n, w, b, &
+                        pair_inputs, pair_expected_outputs, output_layer, maxval(n), &
+                        dweights, dbiases)
 #if F2023_LOCALITY
-                        dcdb(1:n(l),l) = dcdb(1:n(l),l) + delta(1:n(l),l)
-                        do concurrent(j = 1:n(l)) reduce(+: dcdw)
-                          dcdw(j,1:n(l-1),l) = dcdw(j,1:n(l-1),l) + a(1:n(l-1),l-1)*delta(j,l)
-                        end do
+                      dcdb = dcdb + dbiases
+                      dcdw = dcdw + dweights
 #else
-                        reduce_dcdb(1:n(l),l,pair) = reduce_dcdb(1:n(l),l,pair) + delta(1:n(l),l)
-                        do j = 1,n(l)
-                          reduce_dcdw(j,1:n(l-1),l,pair) = reduce_dcdw(j,1:n(l-1),l,pair) + a(1:n(l-1),l-1)*delta(j,l)
-                        end do
+                      reduce_dcdb(:,:,pair) = dbiases
+                      reduce_dcdw(:,:,:,pair) = dweights
 #endif
-                      end do sum_gradients
+                      ! Report the same squared-error cost as before the AD
+                      ! refactoring: loss is half this sum for each pair.
+                      if (present(cost)) then
+                        loss = feed_forward_loss(self%activation_, n, w, b, &
+                          pair_inputs, pair_expected_outputs, output_layer, maxval(n))
+                        pair_cost(pair) = 2*loss
+                      end if
                     end block
     
 #if F2023_LOCALITY
