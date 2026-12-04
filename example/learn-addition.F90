@@ -28,6 +28,7 @@ end module
 
 program learn_addition
   !! This trains a neural network to learn the following six polynomial functions of its eight inputs.
+  use, intrinsic :: iso_fortran_env, only : int64, real64
   use julienne_m, only : call_julienne_assert_, operator(.equalsExpected.), operator(.all.), operator(.also.)
   use fiats_m, only : &
     neural_network_t, trainable_network_t, mini_batch_t, tensor_t, input_output_pair_t, shuffle
@@ -37,13 +38,35 @@ program learn_addition
 
   type(string_t) final_network_file
   type(command_line_t) command_line
+  integer :: repetition, repetitions
+  integer(int64) :: start_count, end_count, clock_rate
+  real(real64), allocatable :: train_times(:)
+  character(len=32) :: repetitions_arg
+  character(len=512) :: table_file
+  character(len=:), allocatable :: table_file_string
+  integer :: ios, row_unit
 
   final_network_file = string_t(command_line%flag_value("--output-file"))
 
   if (len(final_network_file%string())==0) then
     error stop new_line('a') // new_line('a') // &
-      'Usage: fpm run --example learn-addition --profile release --flag "-fopenmp" -- --output-file "<file-name>"'
+      'Usage: fpm run --example learn-addition --profile release --flag "-fopenmp" -- --output-file "<file-name>" [--repetitions <integer>] [--table-file <file-name>]'
   end if
+
+  associate(repetitions_string => command_line%flag_value("--repetitions"))
+    if (len(repetitions_string)==0) then
+      repetitions = 9
+    else
+      read(repetitions_string, *, iostat=ios) repetitions
+      if (ios /= 0 .or. repetitions < 1) error stop "repetitions must be a positive integer"
+    end if
+  end associate
+  allocate(train_times(repetitions))
+
+  table_file = ""
+  associate(table_file_string => command_line%flag_value("--table-file"))
+    if (len(table_file_string) > 0) table_file = table_file_string
+  end associate
 
   block
     integer, parameter :: num_pairs = 10, num_epochs = 200000, num_mini_batches= 2 ! num_pairs =  # input/output pairs in training data
@@ -89,6 +112,18 @@ program learn_addition
         end do
       end block
 
+      ! Time the training runs (same pattern as the Enzyme Fortran
+      ! benchmarks: system_clock around each run, average and minimum
+      ! wall times reported below).
+      call system_clock(count_rate=clock_rate)
+      do repetition = 1, repetitions
+        call system_clock(start_count)
+        call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
+        call system_clock(end_count)
+        train_times(repetition) = real(end_count - start_count, real64) / real(clock_rate, real64)
+      end do
+      if (sum(cost) == -1.0_real64) error stop "unexpected training result"
+
       block
         integer p
 #if defined _CRAYFTN || __GFORTRAN__
@@ -109,7 +144,20 @@ program learn_addition
 
    end associate
 
-   call output(trainable_network, final_network_file)
+    call output(trainable_network, final_network_file)
+
+    write(*, "(a,i0)") "repetitions: ", repetitions
+    write(*, "(a40,es11.4)") "training average wall time (s): ", sum(train_times) / repetitions
+    write(*, "(a40,es11.4)") "training minimum wall time (s): ", minval(train_times)
+    write(*,*)
+    write(*,*) "Table row:"
+    write(*,"(a8,1x,'&',1x,es11.4,1x,'\\\\')") "Addition", sum(train_times) / repetitions
+    if (len_trim(table_file) > 0) then
+      open (newunit=row_unit, file=table_file, position="append", status="old", action="write", iostat=ios)
+      if (ios /= 0) error stop "cannot open table file"
+      write (row_unit, "(a8,1x,'&',1x,es11.4,1x,'\\\\')") "Addition", sum(train_times) / repetitions
+      close (row_unit)
+    end if
 
   end block
 
