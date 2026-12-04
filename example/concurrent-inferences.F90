@@ -15,6 +15,9 @@ program concurrent_inferences
   type(tensor_t), allocatable :: inputs(:,:,:), outputs(:,:,:)
   integer, parameter :: lat=263, lev=15, lon=317 ! latitudes, levels (elevations), longitudes
   integer i, num_trials
+  character(len=512) :: table_file
+  character(len=:), allocatable :: table_file_string
+  integer :: ios, row_unit
 
   network_file_name = string_t(command_line%flag_value("--network"))
 
@@ -26,9 +29,14 @@ program concurrent_inferences
       // '    --compiler flang-new \'            // new_line('') &
       // '    --flag -O3 \'                      // new_line('') &
       // '    -- --network "<file-name>" \'      // new_line('') &
-      // '    [--do-concurrent] [--openmp] [--elemental] [--double-precision] [--trials <integer>]' // new_line('') &
+      // '    [--do-concurrent] [--openmp] [--elemental] [--double-precision] [--trials <integer>] [--table-file <file-name>]' // new_line('') &
       // 'where <> indicates user input and [] indicates an optional argument.'
   end if
+
+  table_file = ""
+  associate(table_file_string => command_line%flag_value("--table-file"))
+    if (len(table_file_string) > 0) table_file = table_file_string
+  end associate
 
   inputs = random_inputs()
   allocate(outputs, mold=inputs)
@@ -60,6 +68,20 @@ program concurrent_inferences
         if (run_all .or. run_openmp          ) call print_stats("t_omp   ", t_omp)
         if (run_all .or. run_elemental       ) call print_stats("t_elem  ", t_elem)
         if (run_all .or. run_double_precision) call print_stats("t_dp_dc ", t_dp_dc)
+
+        if (run_all .or. run_do_concurrent) then
+          associate(mean_t_dc => sum(t_dc)/real(num_trials, real64))
+            print *
+            print *, "Table row:"
+            print '(1x,a,1x,es11.4,1x,a)', "Surrogate &", mean_t_dc, '\\\\'
+            if (len_trim(table_file) > 0) then
+              open (newunit=row_unit, file=table_file, position="append", status="old", action="write", iostat=ios)
+              if (ios /= 0) error stop "cannot open table file"
+              write (row_unit, '(1x,a,1x,es11.4,1x,a)') "Surrogate &", mean_t_dc, '\\\\'
+              close (row_unit)
+            end if
+          end associate
+        end if
 
       end associate
     end block
