@@ -6,40 +6,59 @@
 program train_saturated_mixture_ratio
   !! This program trains a neural network to learn the saturated mixing ratio function of ICAR.
   use fiats_m, only : trainable_network_t, mini_batch_t, tensor_t, input_output_pair_t, shuffle
-  use julienne_m, only : &
-     call_julienne_assert_ &
-    ,command_line_t &
-    ,bin_t &
-    ,csv &
-    ,file_t &
+   use julienne_m, only : &
+      call_julienne_assert_ &
+     ,command_line_t &
+     ,bin_t &
+     ,file_t &
     ,operator(.all.) &
     ,operator(.equalsExpected.) &
     ,string_t
   use saturated_mixing_ratio_m, only : y, T, p
-  use iso_fortran_env, only : int64, output_unit
+  use, intrinsic :: iso_fortran_env, only : int64, real64
   implicit none
 
-  type(string_t) network_file
-  type(command_line_t) command_line
-  integer(int64) counter_start, counter_end, clock_rate
+   type(string_t) network_file
+   type(command_line_t) command_line
+   integer(int64) counter_start, counter_end, clock_rate
+   integer :: repetition, repetitions
+   real(real64), allocatable :: train_times(:)
+   character(len=512) :: table_file
+   character(len=:), allocatable :: table_file_string
+   integer :: ios, row_unit
 
-  network_file = string_t(command_line%flag_value("--output-file"))
+   network_file = string_t(command_line%flag_value("--output-file"))
 
-  if (len(network_file%string())==0) then
-    error stop                           new_line('') // new_line('') &
-      // 'Usage:'                                     // new_line('') &
-      // '  fpm run \'                                // new_line('') &
-      // '  --example learn-saturated-mixing-ratio \' // new_line('') &
-      // '  --compiler flang-new \'                   // new_line('') &
-      // '  --flag "-O3" \'                           // new_line('') &
-      // '  -- --output-file "<file-name>"'           // new_line('')
-  end if
+   if (len(network_file%string())==0) then
+     error stop                           new_line('') // new_line('') &
+       // 'Usage:'                                     // new_line('') &
+       // '  fpm run \'                                // new_line('') &
+       // '  --example learn-saturated-mixing-ratio \' // new_line('') &
+       // '  --compiler flang-new \'                   // new_line('') &
+       // '  --flag "-O3" \'                           // new_line('') &
+       // '  -- --output-file "<file-name>" [--repetitions <integer>] [--table-file <file-name>]' // new_line('')
+   end if
 
-  call system_clock(counter_start, clock_rate)
+   associate(repetitions_string => command_line%flag_value("--repetitions"))
+     if (len(repetitions_string)==0) then
+       repetitions = 9
+     else
+       read(repetitions_string, *, iostat=ios) repetitions
+       if (ios /= 0 .or. repetitions < 1) error stop "repetitions must be a positive integer"
+     end if
+   end associate
+   allocate(train_times(repetitions))
 
-  block
-    integer, parameter :: max_num_epochs = 10000000, num_mini_batches = 7
-    integer num_pairs ! number of input/output pairs
+   table_file = ""
+   associate(table_file_string => command_line%flag_value("--table-file"))
+     if (len(table_file_string) > 0) table_file = table_file_string
+   end associate
+
+   call system_clock(counter_start, clock_rate)
+
+    block
+     integer, parameter :: num_epochs = 10000, num_mini_batches = 7
+     integer num_pairs ! number of input/output pairs
 
     type(mini_batch_t), allocatable :: mini_batches(:)
     type(input_output_pair_t), allocatable :: input_output_pairs(:)
@@ -47,20 +66,17 @@ program train_saturated_mixture_ratio
     type(trainable_network_t)  trainable_network
     type(bin_t), allocatable :: bins(:)
     real, allocatable :: cost(:), random_numbers(:)
-    integer io_status, network_unit, plot_unit
-    integer, parameter :: io_success=0, diagnostics_print_interval = 1000, network_save_interval = 10000
-    integer, parameter :: nodes_per_layer(*) = [2, 4, 72, 2, 1]
-    real, parameter :: cost_tolerance = 1.E-08
+     logical network_file_exists
+     integer, parameter :: diagnostics_print_interval = 1000
+     integer, parameter :: nodes_per_layer(*) = [2, 4, 72, 2, 1]
 
     call random_init(image_distinct=.true., repeatable=.true.)
-    open(newunit=network_unit, file=network_file%string(), form='formatted', status='old', iostat=io_status, action='read')
+    inquire(file=network_file%string(), exist=network_file_exists)
 
-    if (io_status == io_success) then
+    if (network_file_exists) then
       print *,"Reading network from file " // network_file%string()
       trainable_network = trainable_network_t(file_t(network_file))
-      close(network_unit)
     else
-      close(network_unit)
       print *,"Initializing a new network"
       trainable_network = perturbed_identity_network(perturbation_magnitude=0.05, n = nodes_per_layer)
     end if
@@ -89,48 +105,51 @@ program train_saturated_mixture_ratio
       end block
 
       block
-        integer e, b, stop_unit, previous_epoch
-        real previous_clock_time
+        integer e, b
 
-        call open_plot_file_for_appending("cost.plt", plot_unit, previous_epoch, previous_clock_time)
-        print *, "        Epoch | Cost Function| System_Clock | Nodes per Layer"
-        allocate(random_numbers(2:size(input_output_pairs)))
+         print *, "        Epoch | Cost Function| System_Clock | Nodes per Layer"
+         allocate(random_numbers(2:size(input_output_pairs)))
 
-        do e = previous_epoch + 1, previous_epoch + max_num_epochs
-          call random_number(random_numbers)
-          call shuffle(input_output_pairs)
-          mini_batches = [(mini_batch_t(input_output_pairs(bins(b)%first():bins(b)%last())), b = 1, size(bins))]
-          call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
-          call system_clock(counter_end, clock_rate)
+         do e = 1, num_epochs
+           call random_number(random_numbers)
+           call shuffle(input_output_pairs)
+           mini_batches = [(mini_batch_t(input_output_pairs(bins(b)%first():bins(b)%last())), b = 1, size(bins))]
+           call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
+           call system_clock(counter_end, clock_rate)
 
-          associate( &
-            cost_avg => sum(cost)/size(cost), &
-            cumulative_clock_time => previous_clock_time +  real(counter_end - counter_start) / real(clock_rate), &
-            loop_ending => e == previous_epoch + max_num_epochs &
-          )
-            write_and_exit_if_converged: &
-            if (cost_avg < cost_tolerance) then
-              call print_diagnostics(plot_unit, e, cost_avg, cumulative_clock_time, nodes_per_layer)
-              call output(trainable_network, network_file)
-              exit
-            end if write_and_exit_if_converged
+           associate( &
+             cost_avg => sum(cost)/size(cost), &
+             cumulative_clock_time => real(counter_end - counter_start) / real(clock_rate) &
+           )
+             if (mod(e,diagnostics_print_interval)==0 .or. e == num_epochs) &
+               print '(3(g13.5,2x))', real(e), cost_avg, cumulative_clock_time
+           end associate
+         end do
 
-            open(newunit=stop_unit, file="stop", form='formatted', status='old', iostat=io_status)
+         ! Time the training runs (same pattern as the other Fiats
+         ! benchmarks: system_clock around each train() call, average and
+         ! minimum wall times reported below).
+         call system_clock(count_rate=clock_rate)
+         do repetition = 1, repetitions
+           call system_clock(counter_start)
+           call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
+           call system_clock(counter_end)
+           train_times(repetition) = real(counter_end - counter_start, real64) / real(clock_rate, real64)
+         end do
+         if (sum(cost) == -1.0_real64) error stop "unexpected training result"
 
-            write_and_exit_if_stop_file_exists: &
-            if (io_status==0) then
-              call print_diagnostics(plot_unit, e, cost_avg, cumulative_clock_time, nodes_per_layer)
-              call output(trainable_network, network_file)
-              exit
-            end if write_and_exit_if_stop_file_exists
-
-            if (mod(e,diagnostics_print_interval)==0 .or. loop_ending) &
-              call print_diagnostics(plot_unit, e, cost_avg, cumulative_clock_time, nodes_per_layer)
-            if (mod(e,network_save_interval)==0 .or. loop_ending) call output(trainable_network, network_file)
-          end associate
-        end do
-
-        close(plot_unit)
+         write(*, "(a,i0)") "repetitions: ", repetitions
+         write(*, "(a40,es11.4)") "training average wall time (s): ", sum(train_times) / repetitions
+         write(*, "(a40,es11.4)") "training minimum wall time (s): ", minval(train_times)
+         write(*,*)
+         write(*,*) "Table row:"
+         write(*,"(a10,1x,'&',1x,es11.4,1x,'\\\\')") "Surrogate", sum(train_times) / repetitions
+         if (len_trim(table_file) > 0) then
+           open (newunit=row_unit, file=table_file, position="append", status="unknown", action="write", iostat=ios)
+           if (ios /= 0) error stop "cannot open table file"
+           write (row_unit, "(a10,1x,'&',1x,es11.4,1x,'\\\\')") "Surrogate", sum(train_times) / repetitions
+           close (row_unit)
+         end if
 
         report_network_performance: &
         block
@@ -160,16 +179,6 @@ program train_saturated_mixture_ratio
   end block
 
 contains
-
-  subroutine print_diagnostics(plot_file_unit, epoch, cost, clock, nodes)
-     integer, intent(in) :: plot_file_unit, epoch, nodes(:)
-     real, intent(in) :: cost, clock
-
-     write(unit=output_unit, fmt='(3(g13.5,2x))', advance='no') epoch, cost, clock
-     write(unit=output_unit, fmt=csv) nodes
-     write(unit=plot_file_unit, fmt='(3(g13.5,2x))', advance='no') epoch, cost, clock
-     write(unit=plot_file_unit, fmt=csv) nodes
-  end subroutine
 
   subroutine output(trainable_network, file_name)
     type(trainable_network_t), intent(in) :: trainable_network
@@ -209,42 +218,5 @@ contains
       end associate
     end associate
   end function
-
-  subroutine open_plot_file_for_appending(plot_file_name, plot_unit, previous_epoch, previous_clock)
-    character(len=*), intent(in) :: plot_file_name
-    integer, intent(out) :: plot_unit, previous_epoch
-    real, intent(out) :: previous_clock
-
-    type(file_t) plot_file
-    type(string_t), allocatable :: lines(:)
-    character(len=:), allocatable :: last_line
-    integer io_status
-    integer, parameter :: io_success = 0
-    logical preexisting_plot_file
-    real cost
-
-    inquire(file=plot_file_name, exist=preexisting_plot_file)
-    open(newunit=plot_unit,file="cost.plt",status="unknown",position="append")
-
-    associate(header => "        Epoch | Cost Function| System_Clock | Nodes per Layer")
-      if (.not. preexisting_plot_file) then
-        write(plot_unit,*) header
-        previous_epoch = 0
-        previous_clock = 0
-      else
-        plot_file = file_t(string_t(plot_file_name))
-        lines = plot_file%lines()
-        last_line = lines(size(lines))%string()
-        read(last_line,*, iostat=io_status) previous_epoch, cost, previous_clock
-        associate(eliminate_unreferenced_variable_warning => cost)
-        end associate
-        if ((io_status /= io_success .and. last_line == header) .or. len(trim(last_line))==0) then
-          previous_epoch = 0
-          previous_clock = 0
-        end if
-      end if
-    end associate
-
-  end subroutine
 
 end program

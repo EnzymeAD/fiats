@@ -153,7 +153,7 @@ program learn_addition
     write(*,*) "Table row:"
     write(*,"(a8,1x,'&',1x,es11.4,1x,'\\\\')") "Addition", sum(train_times) / repetitions
     if (len_trim(table_file) > 0) then
-      open (newunit=row_unit, file=table_file, position="append", status="old", action="write", iostat=ios)
+      open (newunit=row_unit, file=table_file, position="append", status="unknown", action="write", iostat=ios)
       if (ios /= 0) error stop "cannot open table file"
       write (row_unit, "(a8,1x,'&',1x,es11.4,1x,'\\\\')") "Addition", sum(train_times) / repetitions
       close (row_unit)
