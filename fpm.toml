@@ -3,16 +3,9 @@ name = "fiats"
 julienne = {git = "https://github.com/berkeleylab/julienne", tag = "3.6.1"}
 enzyme = {git = "https://github.com/EnzymeAD/Enzyme.git"}
 
-# Differentiate at link time instead of with the FlangEnzyme pass plugin
-# (which miscompiles and segfaults at runtime): -flto makes every object
-# bitcode, and lld loads LLDEnzyme-<N>.so, which registers itself on the
-# FullLinkTimeOptimizationEarly extension point. ENZYME_LLD_PLUGIN must point
-# at LLDEnzyme-<N>.so (expanded by the shell fpm compiles through, Unix only).
-# No -mllvm -enzyme-* knobs here: lld parses -mllvm before the pass plugin
-# registers its cl::opts.
 [features]
 enzyme-lto.flang.flags = "-flto"
-enzyme-lto.flang.link-time-flags = "-fuse-ld=lld -Wl,--load-pass-plugin=$ENZYME_LLD_PLUGIN"
+enzyme-lto.flang.link-time-flags = "--config=$FLANG_CFG"
 
 [profiles]
 enzyme-lto = ["enzyme-lto"]
