@@ -74,7 +74,8 @@ program learn_addition
     type(mini_batch_t), allocatable :: mini_batches(:)
     type(input_output_pair_t), allocatable :: input_output_pairs(:)
     type(tensor_t), allocatable :: inputs(:), desired_outputs(:)
-    type(trainable_network_t)  trainable_network
+    type(trainable_network_t)  trainable_network, initial_network
+    type(input_output_pair_t), allocatable :: initial_pairs(:)
     type(bin_t), allocatable :: bins(:)
     real, allocatable :: cost(:), random_numbers(:)
 
@@ -100,28 +101,30 @@ program learn_addition
 
       allocate(random_numbers(2:size(input_output_pairs)))
 
-      print *,"Cost"
-      block
-        integer e, b
-        do e = 1,num_epochs
-          call random_number(random_numbers)
-          call shuffle(input_output_pairs)
-          mini_batches = [(mini_batch_t(input_output_pairs(bins(b)%first():bins(b)%last())), b = 1, size(bins))]
-          call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
-          print *,sum(cost)/size(cost)
-        end do
-      end block
-
-      ! Time the training runs (same pattern as the Enzyme Fortran
-      ! benchmarks: system_clock around each run, average and minimum
-      ! wall times reported below).
+      ! Time the full training run (all epochs, no I/O inside the timed
+      ! region), repeated from the same initial network and training data
+      ! so that every repetition does identical work. Average and minimum
+      ! wall times are reported below.
+      initial_network = trainable_network
+      initial_pairs = input_output_pairs
       call system_clock(count_rate=clock_rate)
       do repetition = 1, repetitions
+        trainable_network = initial_network
+        input_output_pairs = initial_pairs
         call system_clock(start_count)
-        call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
+        block
+          integer e, b
+          do e = 1,num_epochs
+            call random_number(random_numbers)
+            call shuffle(input_output_pairs)
+            mini_batches = [(mini_batch_t(input_output_pairs(bins(b)%first():bins(b)%last())), b = 1, size(bins))]
+            call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
+          end do
+        end block
         call system_clock(end_count)
         train_times(repetition) = real(end_count - start_count, real64) / real(clock_rate, real64)
       end do
+      print *,"Final cost: ", sum(cost)/size(cost)
       if (sum(cost) == -1.0_real64) error stop "unexpected training result"
 
       block

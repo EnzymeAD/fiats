@@ -54,8 +54,6 @@ program train_saturated_mixture_ratio
      if (len(table_file_string) > 0) table_file = table_file_string
    end associate
 
-   call system_clock(counter_start, clock_rate)
-
     block
      integer, parameter :: num_epochs = 10000, num_mini_batches = 7
      integer num_pairs ! number of input/output pairs
@@ -63,11 +61,11 @@ program train_saturated_mixture_ratio
     type(mini_batch_t), allocatable :: mini_batches(:)
     type(input_output_pair_t), allocatable :: input_output_pairs(:)
     type(tensor_t), allocatable :: inputs(:), desired_outputs(:)
-    type(trainable_network_t)  trainable_network
+    type(trainable_network_t)  trainable_network, initial_network
+    type(input_output_pair_t), allocatable :: initial_pairs(:)
     type(bin_t), allocatable :: bins(:)
     real, allocatable :: cost(:), random_numbers(:)
      logical network_file_exists
-     integer, parameter :: diagnostics_print_interval = 1000
      integer, parameter :: nodes_per_layer(*) = [2, 4, 72, 2, 1]
 
     call random_init(image_distinct=.true., repeatable=.true.)
@@ -107,35 +105,29 @@ program train_saturated_mixture_ratio
       block
         integer e, b
 
-         print *, "        Epoch | Cost Function| System_Clock | Nodes per Layer"
          allocate(random_numbers(2:size(input_output_pairs)))
 
-         do e = 1, num_epochs
-           call random_number(random_numbers)
-           call shuffle(input_output_pairs)
-           mini_batches = [(mini_batch_t(input_output_pairs(bins(b)%first():bins(b)%last())), b = 1, size(bins))]
-           call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
-           call system_clock(counter_end, clock_rate)
-
-           associate( &
-             cost_avg => sum(cost)/size(cost), &
-             cumulative_clock_time => real(counter_end - counter_start) / real(clock_rate) &
-           )
-             if (mod(e,diagnostics_print_interval)==0 .or. e == num_epochs) &
-               print '(3(g13.5,2x))', real(e), cost_avg, cumulative_clock_time
-           end associate
-         end do
-
-         ! Time the training runs (same pattern as the other Fiats
-         ! benchmarks: system_clock around each train() call, average and
-         ! minimum wall times reported below).
+         ! Time the full training run (all epochs, no I/O inside the timed
+         ! region), repeated from the same initial network and training data
+         ! so that every repetition does identical work. Average and minimum
+         ! wall times are reported below.
+         initial_network = trainable_network
+         initial_pairs = input_output_pairs
          call system_clock(count_rate=clock_rate)
          do repetition = 1, repetitions
+           trainable_network = initial_network
+           input_output_pairs = initial_pairs
            call system_clock(counter_start)
-           call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
+           do e = 1, num_epochs
+             call random_number(random_numbers)
+             call shuffle(input_output_pairs)
+             mini_batches = [(mini_batch_t(input_output_pairs(bins(b)%first():bins(b)%last())), b = 1, size(bins))]
+             call trainable_network%train(mini_batches, cost, adam=.true., learning_rate=1.5)
+           end do
            call system_clock(counter_end)
            train_times(repetition) = real(counter_end - counter_start, real64) / real(clock_rate, real64)
          end do
+         print *, "Final cost: ", sum(cost)/size(cost)
          if (sum(cost) == -1.0_real64) error stop "unexpected training result"
 
          write(*, "(a,i0)") "repetitions: ", repetitions
