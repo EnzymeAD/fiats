@@ -783,11 +783,7 @@ contains
     a(1:nodes(input_layer),input_layer) = inputs
     do l = input_layer+1, output_layer
       z(1:nodes(l),l) = matmul(weights(1:nodes(l),1:nodes(l-1),l), a(1:nodes(l-1),l-1)) + biases(1:nodes(l),l)
-      do j = 1, nodes(l)
-        ! TODO(Enzyme): Restore activation%evaluate(z(1:nodes(l),l)) when differentiating
-        ! type-bound calls no longer reaches unrelated type-associated procedures.
-        a(j,l) = default_real_evaluate_scalar(activation, z(j,l))
-      end do
+      a(1:nodes(l),l) = activation%evaluate(z(1:nodes(l),l))
     end do
     loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
   end procedure feed_forward_loss
