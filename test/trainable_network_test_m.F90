@@ -332,8 +332,8 @@ contains
     ! gradients are dL/db2=2 and dL/dw2=4; the hidden-layer gradients are
     ! dL/db1=6 and dL/dw1=6.
     call differentiate_feed_forward_loss(activation_t("relu"), nodes, w, b, &
-      [1.], [4.], 2, 1, dweights, dbiases)
-    loss = feed_forward_loss(activation_t("relu"), nodes, w, b, [1.], [4.], 2, 1)
+      [1.], [4.], dweights, dbiases)
+    loss = feed_forward_loss(activation_t("relu"), nodes, w, b, [1.], [4.])
     test_diagnosis = &
       (.all. (dweights .approximates. reshape([6.,4.], [1,1,2]) .within. tolerance)) .also. &
       (.all. (dbiases .approximates. reshape([6.,2.], [1,2]) .within. tolerance)) .also. &
