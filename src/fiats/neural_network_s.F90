@@ -777,25 +777,19 @@ contains
   end procedure
 
   module procedure feed_forward_loss
-    integer j, k, l
+    integer j, l
     real a(max_width,0:output_layer), z(max_width,output_layer)
 
     a(1:nodes(input_layer),input_layer) = inputs
     do l = input_layer+1, output_layer
+      z(1:nodes(l),l) = matmul(weights(1:nodes(l),1:nodes(l-1),l), a(1:nodes(l-1),l-1)) + biases(1:nodes(l),l)
       do j = 1, nodes(l)
-        z(j,l) = biases(j,l)
-        do k = 1, nodes(l-1)
-          z(j,l) = z(j,l) + weights(j,k,l)*a(k,l-1)
-        end do
-        ! TODO(Enzyme): Restore activation%evaluate(z(j,l)) when differentiating
+        ! TODO(Enzyme): Restore activation%evaluate(z(1:nodes(l),l)) when differentiating
         ! type-bound calls no longer reaches unrelated type-associated procedures.
         a(j,l) = default_real_evaluate_scalar(activation, z(j,l))
       end do
     end do
     loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
-    ! TODO(Enzyme): Replace these hand-unrolled loops with the original matmul
-    ! and array-section assignments when Enzyme handles their generated strides,
-    ! lower-bound arithmetic, and _FortranAAssign runtime calls.
   end procedure feed_forward_loss
 
   module procedure differentiate_feed_forward_loss
