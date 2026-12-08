@@ -46,7 +46,7 @@ contains
       end select
     end procedure
 
-    module procedure default_real_evaluate_scalar
+    module procedure default_real_evaluate
       select case(self%selection_)
         case(gelu)
           y = .5*x*(1. + erf(x/sqrt(2.)))
@@ -67,10 +67,6 @@ contains
         case default
           error stop "activation_s(default_real_evaluate): unknown activation"
       end select
-    end procedure
-
-    module procedure default_real_evaluate
-      y = default_real_evaluate_scalar(self, x)
     end procedure
 
     module procedure double_precision_evaluate

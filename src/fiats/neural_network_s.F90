@@ -6,7 +6,7 @@
 
 submodule(neural_network_m) neural_network_s
   use julienne_m, only : call_julienne_assert_ , operator(.all.), operator(.equalsExpected.), operator(.expect.)
-  use activation_m, only : activation_t, default_real_evaluate_scalar
+  use activation_m, only : activation_t
   use double_precision_string_m, only : double_precision_string_t
   use enzyme, only : enzyme_const, enzyme_dup
   use iso_c_binding, only : c_int
@@ -772,7 +772,7 @@ contains
   end procedure
 
   module procedure feed_forward_loss
-    integer j, l, output_layer
+    integer l, output_layer
     real, allocatable :: a(:,:), z(:,:)
 
     output_layer = ubound(nodes,1)
@@ -780,11 +780,7 @@ contains
     a(1:nodes(input_layer),input_layer) = inputs
     do l = input_layer+1, output_layer
       z(1:nodes(l),l) = matmul(weights(1:nodes(l),1:nodes(l-1),l), a(1:nodes(l-1),l-1)) + biases(1:nodes(l),l)
-      do j = 1, nodes(l)
-        ! TODO(Enzyme): Restore activation%evaluate(z(1:nodes(l),l)) when differentiating
-        ! type-bound calls no longer reaches unrelated type-associated procedures.
-        a(j,l) = default_real_evaluate_scalar(activation, z(j,l))
-      end do
+      a(1:nodes(l),l) = activation%evaluate(z(1:nodes(l),l))
     end do
     loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
   end procedure feed_forward_loss
