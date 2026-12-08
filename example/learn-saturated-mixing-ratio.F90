@@ -21,7 +21,7 @@ program train_saturated_mixture_ratio
    type(string_t) network_file
    type(command_line_t) command_line
    integer(int64) counter_start, counter_end, clock_rate
-   integer :: repetition, repetitions
+   integer :: repetition, repetitions, num_epochs
    real(real64), allocatable :: train_times(:)
    character(len=512) :: table_file
    character(len=:), allocatable :: table_file_string
@@ -36,7 +36,7 @@ program train_saturated_mixture_ratio
        // '  --example learn-saturated-mixing-ratio \' // new_line('') &
        // '  --compiler flang-new \'                   // new_line('') &
        // '  --flag "-O3" \'                           // new_line('') &
-       // '  -- --output-file "<file-name>" [--repetitions <integer>] [--table-file <file-name>]' // new_line('')
+       // '  -- --output-file "<file-name>" [--repetitions <integer>] [--epochs <integer>] [--table-file <file-name>]' // new_line('')
    end if
 
    associate(repetitions_string => command_line%flag_value("--repetitions"))
@@ -49,13 +49,22 @@ program train_saturated_mixture_ratio
    end associate
    allocate(train_times(repetitions))
 
+   associate(epochs_string => command_line%flag_value("--epochs"))
+     if (len(epochs_string)==0) then
+       num_epochs = 10000
+     else
+       read(epochs_string, *, iostat=ios) num_epochs
+       if (ios /= 0 .or. num_epochs < 1) error stop "epochs must be a positive integer"
+     end if
+   end associate
+
    table_file = ""
    associate(table_file_string => command_line%flag_value("--table-file"))
      if (len(table_file_string) > 0) table_file = table_file_string
    end associate
 
     block
-     integer, parameter :: num_epochs = 10000, num_mini_batches = 7
+     integer, parameter :: num_mini_batches = 7
      integer num_pairs ! number of input/output pairs
 
     type(mini_batch_t), allocatable :: mini_batches(:)

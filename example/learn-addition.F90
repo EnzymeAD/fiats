@@ -38,7 +38,7 @@ program learn_addition
 
   type(string_t) final_network_file
   type(command_line_t) command_line
-  integer :: repetition, repetitions
+  integer :: repetition, repetitions, num_epochs
   integer(int64) :: start_count, end_count, clock_rate
   real(real64), allocatable :: train_times(:)
   character(len=32) :: repetitions_arg
@@ -50,7 +50,7 @@ program learn_addition
 
   if (len(final_network_file%string())==0) then
     error stop new_line('a') // new_line('a') // &
-      'Usage: fpm run --example learn-addition --profile release --flag "-fopenmp" -- --output-file "<file-name>" [--repetitions <integer>] [--table-file <file-name>]'
+      'Usage: fpm run --example learn-addition --profile release --flag "-fopenmp" -- --output-file "<file-name>" [--repetitions <integer>] [--epochs <integer>] [--table-file <file-name>]'
   end if
 
   associate(repetitions_string => command_line%flag_value("--repetitions"))
@@ -63,13 +63,22 @@ program learn_addition
   end associate
   allocate(train_times(repetitions))
 
+  associate(epochs_string => command_line%flag_value("--epochs"))
+    if (len(epochs_string)==0) then
+      num_epochs = 200000
+    else
+      read(epochs_string, *, iostat=ios) num_epochs
+      if (ios /= 0 .or. num_epochs < 1) error stop "epochs must be a positive integer"
+    end if
+  end associate
+
   table_file = ""
   associate(table_file_string => command_line%flag_value("--table-file"))
     if (len(table_file_string) > 0) table_file = table_file_string
   end associate
 
   block
-    integer, parameter :: num_pairs = 10, num_epochs = 200000, num_mini_batches= 2 ! num_pairs =  # input/output pairs in training data
+    integer, parameter :: num_pairs = 10, num_mini_batches= 2 ! num_pairs =  # input/output pairs in training data
 
     type(mini_batch_t), allocatable :: mini_batches(:)
     type(input_output_pair_t), allocatable :: input_output_pairs(:)
