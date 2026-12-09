@@ -20,26 +20,28 @@ submodule(neural_network_m) neural_network_s
 
   ! Differentiate a scalar loss. The interface declares the arrays assumed-shape
   ! so that Fortran passes descriptors, as the differentiated function expects.
+  ! The loss is returned through a duplicated scalar argument so that the primal
+  ! value is obtained from the same call that computes the gradient.
   interface
     pure subroutine f__enzyme_autodiff_feed_forward_loss(fn, c_act, activation, c_nodes, nodes, &
-      c_w, weights, dweights, c_b, biases, dbiases, c_in, inputs, c_y, expected_outputs)
+      c_w, weights, dweights, c_b, biases, dbiases, c_in, inputs, c_y, expected_outputs, c_l, loss, dloss)
       import :: c_int, activation_t
       implicit none
       interface
-        pure function fn_decl(activation, nodes, weights, biases, inputs, expected_outputs) result(loss)
+        pure subroutine fn_decl(activation, nodes, weights, biases, inputs, expected_outputs, loss)
           import :: activation_t
           type(activation_t), intent(in) :: activation
           integer, intent(in) :: nodes(0:)
           real, intent(in) :: weights(:,:,:), biases(:,:), inputs(:), expected_outputs(:)
-          real :: loss
-        end function
+          real, intent(out) :: loss
+        end subroutine
       end interface
       procedure(fn_decl) :: fn
-      integer(c_int), intent(in) :: c_act, c_nodes, c_w, c_b, c_in, c_y
+      integer(c_int), intent(in) :: c_act, c_nodes, c_w, c_b, c_in, c_y, c_l
       type(activation_t), intent(in) :: activation
       integer, intent(in) :: nodes(0:)
       real, intent(in) :: weights(:,:,:), biases(:,:), inputs(:), expected_outputs(:)
-      real, intent(inout) :: dweights(:,:,:), dbiases(:,:)
+      real, intent(inout) :: dweights(:,:,:), dbiases(:,:), loss, dloss
     end subroutine
   end interface
 
@@ -771,7 +773,11 @@ contains
     end associate
   end procedure
 
-  module procedure feed_forward_loss
+  pure subroutine loss_from_feed_forward(activation, nodes, weights, biases, inputs, expected_outputs, loss)
+    type(activation_t), intent(in) :: activation
+    integer, intent(in) :: nodes(0:)
+    real, intent(in) :: weights(:,:,:), biases(:,:), inputs(:), expected_outputs(:)
+    real, intent(out) :: loss
     integer l, output_layer
     real, allocatable :: a(:,:), z(:,:)
 
@@ -783,13 +789,19 @@ contains
       a(1:nodes(l),l) = activation%evaluate(z(1:nodes(l),l))
     end do
     loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
+  end subroutine loss_from_feed_forward
+
+  module procedure feed_forward_loss
+    call loss_from_feed_forward(activation, nodes, weights, biases, inputs, expected_outputs, loss)
   end procedure feed_forward_loss
 
   module procedure differentiate_feed_forward_loss
-    dweights = 0.; dbiases = 0.
-    call f__enzyme_autodiff_feed_forward_loss(feed_forward_loss, enzyme_const, activation, enzyme_const, nodes, &
+    real dloss, primal_loss
+    dloss = 1.
+    call f__enzyme_autodiff_feed_forward_loss(loss_from_feed_forward, enzyme_const, activation, enzyme_const, nodes, &
       enzyme_dup, weights, dweights, enzyme_dup, biases, dbiases, enzyme_const, inputs, &
-      enzyme_const, expected_outputs)
+      enzyme_const, expected_outputs, enzyme_dup, primal_loss, dloss)
+    if (present(loss)) loss = primal_loss
   end procedure differentiate_feed_forward_loss
 
   module procedure default_real_learn
@@ -859,27 +871,26 @@ contains
 #endif
 
                     block
-                      real dweights(size(w,1),size(w,2),size(w,3)), dbiases(size(b,1),size(b,2))
                       real pair_inputs(n(0)), pair_expected_outputs(n(output_layer)), loss
                       pair_inputs = inputs(pair)%values()
                       pair_expected_outputs = expected_outputs(pair)%values()
-                      call differentiate_feed_forward_loss(self%activation_, n, w, b, &
-                        pair_inputs, pair_expected_outputs, &
-                        dweights, dbiases)
 #if F2023_LOCALITY
-                      dcdb = dcdb + dbiases
-                      dcdw = dcdw + dweights
+                      block
+                        real dweights(size(w,1),size(w,2),size(w,3)), dbiases(size(b,1),size(b,2))
+                        dweights = 0.; dbiases = 0.
+                        call differentiate_feed_forward_loss(self%activation_, n, w, b, &
+                          pair_inputs, pair_expected_outputs, dweights, dbiases, loss)
+                        dcdb = dcdb + dbiases
+                        dcdw = dcdw + dweights
+                      end block
 #else
-                      reduce_dcdb(:,:,pair) = dbiases
-                      reduce_dcdw(:,:,:,pair) = dweights
+                      ! Enzyme accumulates directly into the (already zeroed) slices
+                      call differentiate_feed_forward_loss(self%activation_, n, w, b, &
+                        pair_inputs, pair_expected_outputs, reduce_dcdw(:,:,:,pair), reduce_dcdb(:,:,pair), loss)
 #endif
                       ! Report the same squared-error cost as before the AD
                       ! refactoring: loss is half this sum for each pair.
-                      if (present(cost)) then
-                        loss = feed_forward_loss(self%activation_, n, w, b, &
-                          pair_inputs, pair_expected_outputs)
-                        pair_cost(pair) = 2*loss
-                      end if
+                      if (present(cost)) pair_cost(pair) = 2*loss
                     end block
     
 #if F2023_LOCALITY

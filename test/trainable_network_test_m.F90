@@ -331,6 +331,7 @@ contains
     ! For x=1, z1=a1=2, a2=6 and L=(a2-4)^2/2, the output-layer
     ! gradients are dL/db2=2 and dL/dw2=4; the hidden-layer gradients are
     ! dL/db1=6 and dL/dw1=6.
+    dweights = 0.; dbiases = 0.
     call differentiate_feed_forward_loss(activation_t("relu"), nodes, w, b, &
       [1.], [4.], dweights, dbiases)
     loss = feed_forward_loss(activation_t("relu"), nodes, w, b, [1.], [4.])

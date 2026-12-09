@@ -301,12 +301,13 @@ module neural_network_m
 
   interface
     pure module subroutine differentiate_feed_forward_loss(activation, nodes, weights, biases, inputs, expected_outputs, &
-      dweights, dbiases)
+      dweights, dbiases, loss)
       implicit none
       type(activation_t), intent(in) :: activation
       integer, intent(in) :: nodes(0:)
       real, intent(in) :: weights(:,:,:), biases(:,:), inputs(:), expected_outputs(:)
-      real, intent(out) :: dweights(:,:,:), dbiases(:,:)
+      real, intent(inout) :: dweights(:,:,:), dbiases(:,:)
+      real, intent(out), optional :: loss
     end subroutine
   end interface
 
