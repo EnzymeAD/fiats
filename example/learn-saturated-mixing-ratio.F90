@@ -115,7 +115,7 @@ program train_saturated_mixture_ratio
       block
         integer e, b, plot_unit
         real cumulative_clock_time
-        integer, parameter :: diagnostics_print_interval = 1000
+        integer, parameter :: diagnostics_print_interval = 1
 
          allocate(random_numbers(2:size(input_output_pairs)))
 
