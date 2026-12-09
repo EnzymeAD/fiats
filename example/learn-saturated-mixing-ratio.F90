@@ -10,12 +10,13 @@ program train_saturated_mixture_ratio
       call_julienne_assert_ &
      ,command_line_t &
      ,bin_t &
+    ,csv &
      ,file_t &
     ,operator(.all.) &
     ,operator(.equalsExpected.) &
     ,string_t
   use saturated_mixing_ratio_m, only : y, T, p
-  use, intrinsic :: iso_fortran_env, only : int64, real64
+  use, intrinsic :: iso_fortran_env, only : int64, real64, output_unit
   implicit none
 
    type(string_t) network_file
@@ -70,10 +71,10 @@ program train_saturated_mixture_ratio
     type(mini_batch_t), allocatable :: mini_batches(:)
     type(input_output_pair_t), allocatable :: input_output_pairs(:)
     type(tensor_t), allocatable :: inputs(:), desired_outputs(:)
-    type(trainable_network_t)  trainable_network, initial_network
-    type(input_output_pair_t), allocatable :: initial_pairs(:)
+    type(trainable_network_t)  trainable_network, initial_network, diagnostic_network
+    type(input_output_pair_t), allocatable :: initial_pairs(:), diagnostic_pairs(:)
     type(bin_t), allocatable :: bins(:)
-    real, allocatable :: cost(:), random_numbers(:)
+    real, allocatable :: cost(:), diagnostic_cost(:), random_numbers(:)
      logical network_file_exists
      integer, parameter :: nodes_per_layer(*) = [2, 4, 72, 2, 1]
 
@@ -112,7 +113,9 @@ program train_saturated_mixture_ratio
       end block
 
       block
-        integer e, b
+        integer e, b, plot_unit
+        real cumulative_clock_time
+        integer, parameter :: diagnostics_print_interval = 1000
 
          allocate(random_numbers(2:size(input_output_pairs)))
 
@@ -136,6 +139,31 @@ program train_saturated_mixture_ratio
            call system_clock(counter_end)
            train_times(repetition) = real(counter_end - counter_start, real64) / real(clock_rate, real64)
          end do
+         ! Diagnostics pass (outside the timed region): repeat one training run
+         ! from the same initial network, recording the cost every
+         ! diagnostics_print_interval epochs to cost.plt for plotting.
+         ! Work on separate copies so the timed run's final network, cost and
+         ! random-number stream (compared against the Enzyme branch) are
+         ! unaffected.
+         diagnostic_network = initial_network
+         diagnostic_pairs = initial_pairs
+         open(newunit=plot_unit, file="cost.plt", status="replace", action="write")
+         write(plot_unit,*) "        Epoch | Cost Function| System_Clock | Nodes per Layer"
+         print *, "        Epoch | Cost Function| System_Clock | Nodes per Layer"
+         cumulative_clock_time = 0.
+         do e = 1, num_epochs
+           call random_number(random_numbers)
+           call shuffle(diagnostic_pairs)
+           mini_batches = [(mini_batch_t(diagnostic_pairs(bins(b)%first():bins(b)%last())), b = 1, size(bins))]
+           call system_clock(counter_start)
+           call diagnostic_network%train(mini_batches, diagnostic_cost, adam=.true., learning_rate=1.5)
+           call system_clock(counter_end)
+           cumulative_clock_time = cumulative_clock_time + real(counter_end - counter_start) / real(clock_rate)
+           if (mod(e, diagnostics_print_interval)==0 .or. e==1 .or. e==num_epochs) &
+             call print_diagnostics(plot_unit, e, sum(diagnostic_cost)/size(diagnostic_cost), cumulative_clock_time, nodes_per_layer)
+         end do
+         close(plot_unit)
+
          print *, "Final cost: ", sum(cost)/size(cost)
          if (sum(cost) == -1.0_real64) error stop "unexpected training result"
 
@@ -180,6 +208,16 @@ program train_saturated_mixture_ratio
   end block
 
 contains
+
+  subroutine print_diagnostics(plot_file_unit, epoch, cost, clock, nodes)
+    integer, intent(in) :: plot_file_unit, epoch, nodes(:)
+    real, intent(in) :: cost, clock
+
+    write(unit=output_unit, fmt='(3(g13.5,2x))', advance='no') epoch, cost, clock
+    write(unit=output_unit, fmt=csv) nodes
+    write(unit=plot_file_unit, fmt='(3(g13.5,2x))', advance='no') epoch, cost, clock
+    write(unit=plot_file_unit, fmt=csv) nodes
+  end subroutine
 
   subroutine output(trainable_network, file_name)
     type(trainable_network_t), intent(in) :: trainable_network
