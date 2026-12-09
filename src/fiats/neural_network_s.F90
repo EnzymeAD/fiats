@@ -778,17 +778,21 @@ contains
     integer, intent(in) :: nodes(0:)
     real, intent(in) :: weights(:,:,:), biases(:,:), inputs(:), expected_outputs(:)
     real, intent(out) :: loss
-    integer l, output_layer
-    real, allocatable :: a(:,:), z(:,:)
+    integer l
 
-    output_layer = ubound(nodes,1)
-    allocate(a(maxval(nodes),0:output_layer), z(maxval(nodes),output_layer))
-    a(1:nodes(input_layer),input_layer) = inputs
-    do l = input_layer+1, output_layer
-      z(1:nodes(l),l) = matmul(weights(1:nodes(l),1:nodes(l-1),l), a(1:nodes(l-1),l-1)) + biases(1:nodes(l),l)
-      a(1:nodes(l),l) = activation%evaluate(z(1:nodes(l),l))
-    end do
-    loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
+    associate(output_layer => ubound(nodes,1))
+      block
+        real a(maxval(nodes),input_layer:output_layer) ! Activations (automatic, as in the reference)
+        real z(size(biases,1),size(biases,2))
+
+        a(1:nodes(input_layer),input_layer) = inputs
+        do l = input_layer+1, output_layer
+          z(1:nodes(l),l) = matmul(weights(1:nodes(l),1:nodes(l-1),l), a(1:nodes(l-1),l-1)) + biases(1:nodes(l),l)
+          a(1:nodes(l),l) = activation%evaluate(z(1:nodes(l),l))
+        end do
+        loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
+      end block
+    end associate
   end subroutine loss_from_feed_forward
 
   module procedure feed_forward_loss
