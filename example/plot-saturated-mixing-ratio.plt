@@ -15,7 +15,7 @@ set dgrid3d 50,50 spline
 set hidden3d
 
 splot \
-  "saturated-mixing-ratio.dat" using 1:2:3 with lines lw 2 lc rgb "forest-green" title "Surrogate Model Outputs", \
-  ""                     using 1:2:4 with lines lw 2 lc rgb "skyblue"      title "Physics-based Model Outputs"
+  "saturated-mixing-ratio-main.dat"   using 1:2:3 with lines lw 2 lc rgb "forest-green" title "Reference model outputs", \
+  "saturated-mixing-ratio-enzyme.dat" using 1:2:4 with lines lw 2 lc rgb "skyblue"      title "Enzyme-based model outputs"
 
 unset output
