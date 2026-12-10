@@ -782,15 +782,24 @@ contains
 
     associate(output_layer => ubound(nodes,1))
       block
-        real a(maxval(nodes),input_layer:output_layer) ! Activations (automatic, as in the reference)
-        real z(size(biases,1),size(biases,2))
+        ! Activations and pre-activations are stored packed (no padding to the
+        ! maximum layer width): layer l occupies first(l)+1:first(l)+nodes(l).
+        real a(sum(nodes)), z(sum(nodes))
+        integer first(input_layer:output_layer)
 
-        a(1:nodes(input_layer),input_layer) = inputs
+        first(input_layer) = 0
         do l = input_layer+1, output_layer
-          z(1:nodes(l),l) = matmul(weights(1:nodes(l),1:nodes(l-1),l), a(1:nodes(l-1),l-1)) + biases(1:nodes(l),l)
-          a(1:nodes(l),l) = activation%evaluate(z(1:nodes(l),l))
+          first(l) = first(l-1) + nodes(l-1)
         end do
-        loss = sum((expected_outputs - a(1:nodes(output_layer),output_layer))**2)/2
+
+        a(1:nodes(input_layer)) = inputs
+        do l = input_layer+1, output_layer
+          associate(lo => first(l)+1, hi => first(l)+nodes(l), plo => first(l-1)+1, phi => first(l-1)+nodes(l-1))
+            z(lo:hi) = matmul(weights(1:nodes(l),1:nodes(l-1),l), a(plo:phi)) + biases(1:nodes(l),l)
+            a(lo:hi) = activation%evaluate(z(lo:hi))
+          end associate
+        end do
+        loss = sum((expected_outputs - a(first(output_layer)+1:first(output_layer)+nodes(output_layer)))**2)/2
       end block
     end associate
   end subroutine loss_from_feed_forward
