@@ -42,7 +42,7 @@ program train_saturated_mixture_ratio
 
    associate(repetitions_string => command_line%flag_value("--repetitions"))
      if (len(repetitions_string)==0) then
-       repetitions = 9
+       repetitions = 5
      else
        read(repetitions_string, *, iostat=ios) repetitions
        if (ios /= 0 .or. repetitions < 1) error stop "repetitions must be a positive integer"
@@ -121,7 +121,7 @@ program train_saturated_mixture_ratio
 
          ! Time the full training run (all epochs, no I/O inside the timed
          ! region), repeated from the same initial network and training data
-         ! so that every repetition does identical work. Average and minimum
+         ! so that every repetition does identical work. Median and minimum
          ! wall times are reported below.
          initial_network = trainable_network
          initial_pairs = input_output_pairs
@@ -168,15 +168,15 @@ program train_saturated_mixture_ratio
          if (sum(cost) == -1.0_real64) error stop "unexpected training result"
 
          write(*, "(a,i0)") "repetitions: ", repetitions
-         write(*, "(a40,es11.4)") "training average wall time (s): ", sum(train_times) / repetitions
-         write(*, "(a40,es11.4)") "training minimum wall time (s): ", minval(train_times)
+         write(*, "(a40,f9.1)") "training median wall time (s): ", median(train_times)
+         write(*, "(a40,f9.1)") "training minimum wall time (s): ", minval(train_times)
          write(*,*)
          write(*,*) "Table row:"
-         write(*,"(a10,1x,'&',1x,es11.4,1x,'\\\\')") "Surrogate", sum(train_times) / repetitions
+         write(*,"(a10,1x,'&',1x,f9.1,1x,'\\\\')") "Surrogate", median(train_times)
          if (len_trim(table_file) > 0) then
            open (newunit=row_unit, file=table_file, position="append", status="unknown", action="write", iostat=ios)
            if (ios /= 0) error stop "cannot open table file"
-           write (row_unit, "(a10,1x,'&',1x,es11.4,1x,'\\\\')") "Surrogate", sum(train_times) / repetitions
+           write (row_unit, "(a10,1x,'&',1x,f9.1,1x,'\\\\')") "Surrogate", median(train_times)
            close (row_unit)
          end if
 
@@ -208,6 +208,32 @@ program train_saturated_mixture_ratio
   end block
 
 contains
+
+  ! Median of a set of timings
+  pure function median(x) result(m)
+    real(real64), intent(in) :: x(:)
+    real(real64) :: m
+    real(real64) :: sorted(size(x)), key
+    integer :: i, j, n
+
+    n = size(x)
+    sorted = x
+    do i = 2, n
+      key = sorted(i)
+      j = i - 1
+      do while (j >= 1)
+        if (sorted(j) <= key) exit
+        sorted(j + 1) = sorted(j)
+        j = j - 1
+      end do
+      sorted(j + 1) = key
+    end do
+    if (mod(n, 2) == 1) then
+      m = sorted((n + 1) / 2)
+    else
+      m = 0.5_real64 * (sorted(n / 2) + sorted(n / 2 + 1))
+    end if
+  end function median
 
   subroutine print_diagnostics(plot_file_unit, epoch, cost, clock, nodes)
     integer, intent(in) :: plot_file_unit, epoch, nodes(:)
